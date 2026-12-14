@@ -1,0 +1,4 @@
+Køre dette i powershell fra backend mappen det ligger i:
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload
+
+FØRSTE ADMIN: {'email': 'admin@ditfirma.dk', 'password': 'mFOzFPcZYFb7-P03'}

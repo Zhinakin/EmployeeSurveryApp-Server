@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Admin</title>
+<h2>Login</h2>
+<input id="email" placeholder="Email"> <input id="pw" type="password" placeholder="Kodeord">
+<button onclick="login()">Log ind</button>
+<div id="admin" hidden>
+  <h2>Opret bruger</h2>
+  <input id="newEmail" placeholder="Email"> <input id="newName" placeholder="Navn">
+  <select id="newRole"><option>USER</option><option>ADMIN</option></select>
+  <button onclick="add()">Opret</button>
+  <h2>Upload Excel (email, navn, rolle)</h2>
+  <input id="file" type="file" accept=".xlsx"> <button onclick="upload()">Upload</button>
+  <h2>Brugere</h2>
+  <table id="users" border="1" cellpadding="4"></table>
+</div>
+<pre id="out"></pre>
+<script>
+let token = "";
+const $ = id => document.getElementById(id);
+const show = x => $("out").textContent = JSON.stringify(x, null, 2);
+
+async function api(path, method = "GET", body) {
+  const headers = token ? { Authorization: "Bearer " + token } : {};
+  if (body && !(body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(body);
+  }
+  const res = await fetch("/api/" + path, { method, headers, body });
+  const data = await res.json();
+  if (!res.ok) { show(data); throw new Error(res.status); }
+  return data;
+}
+async function login() {
+  token = "";
+  $("admin").hidden = true;
+  const result = await api("login", "POST", { email: $("email").value, password: $("pw").value });
+  if (result.role !== "ADMIN") {
+    show("Kun admin har adgang til denne side");
+    return;
+  }
+  token = result.token;
+  $("admin").hidden = false;
+  show("Logget ind som admin");
+  load();
+}
+async function add() {
+  show(await api("admin/users", "POST",
+    { email: $("newEmail").value, name: $("newName").value, role: $("newRole").value }));
+  load();
+}
+async function upload() {
+  const form = new FormData();
+  form.append("file", $("file").files[0]);
+  show(await api("admin/upload", "POST", form));
+  load();
+}
+async function load() {
+  const list = await api("admin/users");
+  $("users").replaceChildren(...list.map(u => {
+    const tr = document.createElement("tr");
+    for (const v of [u.name, u.email, u.role, u.is_active ? "aktiv" : "spærret"])
+      tr.insertCell().textContent = v;
+    const button = (text, fn) => {
+      const b = document.createElement("button");
+      b.textContent = text; b.onclick = fn;
+      tr.insertCell().append(b);
+    };
+    const save = async change => { await api("admin/users/" + u.id, "PUT", { ...u, ...change }); load(); };
+    button("Ret", () => {
+      const name = prompt("Navn", u.name), email = prompt("Email", u.email);
+      if (name && email) save({ name, email });
+    });
+    button(u.is_active ? "Spær" : "Aktivér", () => save({ is_active: !u.is_active }));
+    button("Nyt kodeord", async () => show(await api(`admin/users/${u.id}/reset-password`, "POST")));
+    return tr;
+  }));
+}
+</script>
