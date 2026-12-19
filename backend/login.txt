@@ -1,0 +1,10 @@
+Køre dette i powershell fra backend mappen det ligger i:
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload
+
+FØRSTE ADMIN:
+admin@ditfirma.dk
+A-CEhb5jUKxOftJf
+
+TEST BRUGERE:
+test1@ditfirma.dk
+-Hg2xGlsYW2Cct0o

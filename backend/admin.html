@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <title>Employee Survey – Admin</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 20px auto; padding: 0 16px; }
+    h2 { margin-top: 28px; border-bottom: 1px solid #ddd; padding-bottom: 6px; }
+    input, select, button, textarea { margin: 4px 4px 4px 0; padding: 6px 8px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+    th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; }
+    th { background: #f5f5f5; }
+    #out { background: #f8f8f8; padding: 10px; white-space: pre-wrap; font-size: 13px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .card { border: 1px solid #ddd; padding: 12px; margin-bottom: 16px; border-radius: 6px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+
+<h1>Employee Survey Admin</h1>
+
+<div id="loginBox">
+  <h2>Login</h2>
+  <div class="row">
+    <input id="email" placeholder="Email" size="30">
+    <input id="pw" type="password" placeholder="Kodeord" size="20">
+    <button onclick="login()">Log ind</button>
+  </div>
+</div>
+
+<div id="admin" class="hidden">
+
+  <!-- BRUGERE -->
+  <h2>Brugere</h2>
+  <div class="card">
+    <div class="row">
+      <input id="newEmail" placeholder="Email">
+      <input id="newName" placeholder="Navn">
+      <select id="newRole"><option>USER</option><option>ADMIN</option></select>
+      <button onclick="addUser()">Opret bruger</button>
+    </div>
+    <div class="row">
+      <input id="file" type="file" accept=".xlsx">
+      <button onclick="uploadExcel()">Upload Excel</button>
+    </div>
+    <table id="users"></table>
+  </div>
+
+  <!-- SURVEY ÅR -->
+  <h2>Survey-år</h2>
+  <div class="card">
+    <div class="row">
+      <input id="yearNumber" type="number" placeholder="År (fx 2026)" min="2020" max="2100">
+      <button onclick="createYear()">Opret år</button>
+    </div>
+    <div id="yearsList"></div>
+  </div>
+
+  <!-- SURVEYS -->
+  <h2>Spørgeskemaer</h2>
+  <div class="card">
+    <div class="row">
+      <select id="surveyYearSelect"></select>
+      <input id="surveyName" placeholder="Navn på spørgeskema" size="30">
+      <button onclick="createSurvey()">Opret survey</button>
+    </div>
+    <table id="surveysTable"></table>
+  </div>
+
+  <!-- SPØRGSMÅL -->
+  <h2>Tilføj spørgsmål</h2>
+  <div class="card">
+    <div class="row">
+      <select id="questionSurveySelect"></select>
+      <select id="questionTypeSelect"></select>
+      <input id="questionText" placeholder="Spørgsmålstekst" size="40">
+      <input id="questionOrder" type="number" value="1" min="1" style="width:60px">
+      <label><input type="checkbox" id="questionRequired" checked> Påkrævet</label>
+      <button onclick="addQuestion()">Tilføj spørgsmål</button>
+    </div>
+  </div>
+
+  <!-- TILDELING -->
+  <h2>Tildel survey til brugere</h2>
+  <div class="card">
+    <div class="row">
+      <select id="assignSurveySelect"></select>
+      <button onclick="assignAllUsers()">Tildel til alle aktive brugere</button>
+    </div>
+    <p style="font-size:13px;color:#555">Vælger automatisk alle aktive USER-brugere.</p>
+  </div>
+
+  <!-- STATUS -->
+  <h2>Status på besvarelser</h2>
+  <div class="card">
+    <div class="row">
+      <select id="statusSurveySelect"></select>
+      <button onclick="loadStatus()">Hent status</button>
+    </div>
+    <table id="statusTable"></table>
+  </div>
+
+</div>
+
+<pre id="out"></pre>
+
+<script>
+let token = "";
+const $ = id => document.getElementById(id);
+const show = x => $("out").textContent = typeof x === "string" ? x : JSON.stringify(x, null, 2);
+
+async function api(path, method = "GET", body) {
+  const headers = token ? { Authorization: "Bearer " + token } : {};
+  if (body && !(body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(body);
+  }
+  const res = await fetch("/api/" + path, { method, headers, body });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    show(data.detail || data);
+    throw new Error(res.status);
+  }
+  return data;
+}
+
+async function login() {
+  token = "";
+  $("admin").classList.add("hidden");
+  const result = await api("login", "POST", {
+    email: $("email").value,
+    password: $("pw").value
+  });
+  if (result.role !== "ADMIN") {
+    show("Kun admin har adgang til denne side");
+    return;
+  }
+  token = result.token;
+  $("loginBox").classList.add("hidden");
+  $("admin").classList.remove("hidden");
+  show("Logget ind som admin");
+  await refreshAll();
+}
+
+async function refreshAll() {
+  await loadUsers();
+  await loadYears();
+  await loadSurveys();
+  await loadQuestionTypes();
+}
+
+// ========== BRUGERE ==========
+async function addUser() {
+  show(await api("admin/users", "POST", {
+    email: $("newEmail").value,
+    name: $("newName").value,
+    role: $("newRole").value
+  }));
+  loadUsers();
+}
+
+async function uploadExcel() {
+  const form = new FormData();
+  form.append("file", $("file").files[0]);
+  show(await api("admin/upload", "POST", form));
+  loadUsers();
+}
+
+async function loadUsers() {
+  const list = await api("admin/users");
+  $("users").replaceChildren();
+  const header = $("users").createTHead().insertRow();
+  ["Navn", "Email", "Rolle", "Status", "", "", ""].forEach(t => header.insertCell().textContent = t);
+
+  list.forEach(u => {
+    const tr = $("users").insertRow();
+    tr.insertCell().textContent = u.name;
+    tr.insertCell().textContent = u.email;
+    tr.insertCell().textContent = u.role;
+    tr.insertCell().textContent = u.is_active ? "aktiv" : "spærret";
+
+    const btn = (text, fn) => {
+      const b = document.createElement("button");
+      b.textContent = text;
+      b.onclick = fn;
+      tr.insertCell().append(b);
+    };
+
+    btn("Ret", () => {
+      const name = prompt("Navn", u.name);
+      const email = prompt("Email", u.email);
+      if (name && email) {
+        api("admin/users/" + u.id, "PUT", { ...u, name, email }).then(loadUsers);
+      }
+    });
+    btn(u.is_active ? "Spær" : "Aktivér", () =>
+      api("admin/users/" + u.id, "PUT", { ...u, is_active: !u.is_active }).then(loadUsers)
+    );
+    btn("Nyt kodeord", async () => show(await api(`admin/users/${u.id}/reset-password`, "POST")));
+  });
+}
+
+// ========== SURVEY ÅR ==========
+async function createYear() {
+  const year = parseInt($("yearNumber").value, 10);
+  if (!year) return show("Indtast et gyldigt år");
+  show(await api("admin/survey-years", "POST", { year_number: year }));
+  loadYears();
+}
+
+async function loadYears() {
+  const years = await api("survey-years");
+  $("yearsList").textContent = years.map(y => y.year_number).join(", ") || "Ingen år endnu";
+
+  // Fyld alle year-selects
+  ["surveyYearSelect"].forEach(id => {
+    const sel = $(id);
+    sel.innerHTML = "";
+    years.forEach(y => {
+      const opt = document.createElement("option");
+      opt.value = y.id;
+      opt.textContent = y.year_number;
+      sel.append(opt);
+    });
+  });
+}
+
+// ========== SURVEYS ==========
+async function createSurvey() {
+  const yearId = parseInt($("surveyYearSelect").value, 10);
+  const name = $("surveyName").value.trim();
+  if (!yearId || !name) return show("Vælg år og skriv navn");
+  show(await api("admin/surveys", "POST", {
+    survey_year_id: yearId,
+    name: name
+  }));
+  $("surveyName").value = "";
+  loadSurveys();
+}
+
+async function loadSurveys() {
+  const surveys = await api("surveys");
+  const table = $("surveysTable");
+  table.replaceChildren();
+  const header = table.createTHead().insertRow();
+  ["ID", "Navn", "År", "Aktiv"].forEach(t => header.insertCell().textContent = t);
+
+  surveys.forEach(s => {
+    const tr = table.insertRow();
+    tr.insertCell().textContent = s.id;
+    tr.insertCell().textContent = s.name;
+    tr.insertCell().textContent = s.year_number;
+    tr.insertCell().textContent = s.is_active ? "Ja" : "Nej";
+  });
+
+  // Fyld survey-selects
+  ["questionSurveySelect", "assignSurveySelect", "statusSurveySelect"].forEach(id => {
+    const sel = $(id);
+    sel.innerHTML = "";
+    surveys.forEach(s => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = `${s.name} (${s.year_number})`;
+      sel.append(opt);
+    });
+  });
+}
+
+// ========== SPØRGSMÅL ==========
+async function loadQuestionTypes() {
+  const types = await api("question-types");
+  const sel = $("questionTypeSelect");
+  sel.innerHTML = "";
+  types.forEach(t => {
+    const opt = document.createElement("option");
+    opt.value = t.id;
+    opt.textContent = t.type_name;
+    sel.append(opt);
+  });
+}
+
+async function addQuestion() {
+  const surveyId = parseInt($("questionSurveySelect").value, 10);
+  const typeId = parseInt($("questionTypeSelect").value, 10);
+  const text = $("questionText").value.trim();
+  const order = parseInt($("questionOrder").value, 10) || 1;
+  const required = $("questionRequired").checked;
+
+  if (!surveyId || !typeId || !text) return show("Udfyld alle felter");
+
+  show(await api(`admin/surveys/${surveyId}/questions`, "POST", {
+    question_type_id: typeId,
+    question_text: text,
+    display_order: order,
+    is_required: required
+  }));
+  $("questionText").value = "";
+}
+
+// ========== TILDELING ==========
+async function assignAllUsers() {
+  const surveyId = parseInt($("assignSurveySelect").value, 10);
+  if (!surveyId) return show("Vælg et survey");
+
+  const users = await api("admin/users");
+  const userIds = users.filter(u => u.role === "USER" && u.is_active).map(u => u.id);
+
+  if (userIds.length === 0) return show("Ingen aktive medarbejdere fundet");
+
+  show(await api("admin/assignments", "POST", {
+    survey_id: surveyId,
+    user_ids: userIds
+  }));
+}
+
+// ========== STATUS ==========
+async function loadStatus() {
+  const surveyId = parseInt($("statusSurveySelect").value, 10);
+  if (!surveyId) return;
+
+  const rows = await api(`admin/surveys/${surveyId}/status`);
+  const table = $("statusTable");
+  table.replaceChildren();
+  const header = table.createTHead().insertRow();
+  ["Navn", "Email", "Status", "Tildelt", "Besvaret"].forEach(t => header.insertCell().textContent = t);
+
+  rows.forEach(r => {
+    const tr = table.insertRow();
+    tr.insertCell().textContent = r.name;
+    tr.insertCell().textContent = r.email;
+    tr.insertCell().textContent = r.status;
+    tr.insertCell().textContent = r.assigned_date || "";
+    tr.insertCell().textContent = r.completed_date || "";
+  });
+}
+</script>
+</body>
+</html>
