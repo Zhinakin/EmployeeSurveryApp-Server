@@ -39,6 +39,9 @@ class UserIn(BaseModel):
 class PasswordChange(BaseModel):
     old: str
     new: str = Field(min_length=12)
+    
+class ResetPasswordIn(BaseModel):
+    password: str | None = Field(default=None, min_length=8)
 
 def clean(u: UserIn):
     email, role = u.email.strip().lower(), u.role.strip().upper()
@@ -312,11 +315,22 @@ def edit_user(user_id: int, body: UserIn, admin=Depends(admin_user)):
     return {"ok": True}
 
 @app.post("/api/admin/users/{user_id}/reset-password")
-def reset_password(user_id: int, _=Depends(admin_user)):
-    password = secrets.token_urlsafe(12)
+def reset_password(user_id: int, body: ResetPasswordIn | None = None, _=Depends(admin_user)):
+    # Hvis der ikke sendes body, eller password er tomt → generer tilfældigt
+    if body is None or not body.password:
+        password = secrets.token_urlsafe(12)
+    else:
+        password = body.password
+
     with db() as con:
-        con.execute("UPDATE users SET password_hash=?, token_version=token_version+1 WHERE id=?",
-                    (ph.hash(password), user_id))
+        user = con.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            raise HTTPException(404, "Bruger findes ikke")
+
+        con.execute(
+            "UPDATE users SET password_hash=?, token_version=token_version+1 WHERE id=?",
+            (ph.hash(password), user_id)
+        )
     return {"password": password}
 
 @app.post("/api/admin/upload")

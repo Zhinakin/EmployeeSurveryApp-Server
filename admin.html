@@ -10,10 +10,12 @@
     table { border-collapse: collapse; width: 100%; margin-top: 8px; }
     th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; }
     th { background: #f5f5f5; }
-    #out { background: #f8f8f8; padding: 10px; white-space: pre-wrap; font-size: 13px; }
+    #out { background: #f0fdf4; border: 1px solid #86efac; padding: 12px; white-space: pre-wrap; font-size: 14px; margin-top: 16px; }
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
     .card { border: 1px solid #ddd; padding: 12px; margin-bottom: 16px; border-radius: 6px; }
     .hidden { display: none; }
+    .clickable { cursor: pointer; color: #2563eb; text-decoration: underline; }
+    .password-box { background: #fef3c7; border: 2px solid #f59e0b; padding: 12px; margin: 10px 0; font-size: 16px; font-weight: bold; }
   </style>
 </head>
 <body>
@@ -44,6 +46,7 @@
       <input id="file" type="file" accept=".xlsx">
       <button onclick="uploadExcel()">Upload Excel</button>
     </div>
+    <div id="passwordResult" class="password-box hidden"></div>
     <table id="users"></table>
   </div>
 
@@ -68,6 +71,16 @@
     <table id="surveysTable"></table>
   </div>
 
+  <!-- DETALJER FOR VALGT SURVEY -->
+  <h2>Survey detaljer / spørgsmål</h2>
+  <div class="card">
+    <div class="row">
+      <select id="detailSurveySelect"></select>
+      <button onclick="loadSurveyDetails()">Vis spørgsmål</button>
+    </div>
+    <div id="surveyDetails"></div>
+  </div>
+
   <!-- SPØRGSMÅL -->
   <h2>Tilføj spørgsmål</h2>
   <div class="card">
@@ -88,7 +101,6 @@
       <select id="assignSurveySelect"></select>
       <button onclick="assignAllUsers()">Tildel til alle aktive brugere</button>
     </div>
-    <p style="font-size:13px;color:#555">Vælger automatisk alle aktive USER-brugere.</p>
   </div>
 
   <!-- STATUS -->
@@ -128,6 +140,7 @@ async function api(path, method = "GET", body) {
 async function login() {
   token = "";
   $("admin").classList.add("hidden");
+  $("passwordResult").classList.add("hidden");
   const result = await api("login", "POST", {
     email: $("email").value,
     password: $("pw").value
@@ -152,19 +165,32 @@ async function refreshAll() {
 
 // ========== BRUGERE ==========
 async function addUser() {
-  show(await api("admin/users", "POST", {
+  const result = await api("admin/users", "POST", {
     email: $("newEmail").value,
     name: $("newName").value,
     role: $("newRole").value
-  }));
+  });
+  showPassword(result.password, result.email);
   loadUsers();
 }
 
 async function uploadExcel() {
   const form = new FormData();
   form.append("file", $("file").files[0]);
-  show(await api("admin/upload", "POST", form));
+  const result = await api("admin/upload", "POST", form);
+  show(result);
   loadUsers();
+}
+
+function showPassword(password, email) {
+  const box = $("passwordResult");
+  box.classList.remove("hidden");
+  box.innerHTML = `
+    Nyt kodeord til <b>${email || "brugeren"}</b>:<br>
+    <code style="font-size:18px">${password}</code><br>
+    <small>Kopiér det nu – det vises kun denne ene gang.</small>
+  `;
+  show({ password, email });
 }
 
 async function loadUsers() {
@@ -197,7 +223,20 @@ async function loadUsers() {
     btn(u.is_active ? "Spær" : "Aktivér", () =>
       api("admin/users/" + u.id, "PUT", { ...u, is_active: !u.is_active }).then(loadUsers)
     );
-    btn("Nyt kodeord", async () => show(await api(`admin/users/${u.id}/reset-password`, "POST")));
+    btn("Nyt kodeord", async () => {
+  const custom = prompt(
+    "Skriv det nye kodeord (eller lad feltet være tomt for at generere et tilfældigt):",
+    ""
+  );
+
+  // Brugeren trykkede Annuller
+  if (custom === null) return;
+
+  const body = custom.trim() === "" ? {} : { password: custom.trim() };
+
+  const result = await api(`admin/users/${u.id}/reset-password`, "POST", body);
+  showPassword(result.password, u.email);
+  });
   });
 }
 
@@ -213,16 +252,13 @@ async function loadYears() {
   const years = await api("survey-years");
   $("yearsList").textContent = years.map(y => y.year_number).join(", ") || "Ingen år endnu";
 
-  // Fyld alle year-selects
-  ["surveyYearSelect"].forEach(id => {
-    const sel = $(id);
-    sel.innerHTML = "";
-    years.forEach(y => {
-      const opt = document.createElement("option");
-      opt.value = y.id;
-      opt.textContent = y.year_number;
-      sel.append(opt);
-    });
+  const sel = $("surveyYearSelect");
+  sel.innerHTML = "";
+  years.forEach(y => {
+    const opt = document.createElement("option");
+    opt.value = y.id;
+    opt.textContent = y.year_number;
+    sel.append(opt);
   });
 }
 
@@ -244,7 +280,7 @@ async function loadSurveys() {
   const table = $("surveysTable");
   table.replaceChildren();
   const header = table.createTHead().insertRow();
-  ["ID", "Navn", "År", "Aktiv"].forEach(t => header.insertCell().textContent = t);
+  ["ID", "Navn", "År", "Aktiv", ""].forEach(t => header.insertCell().textContent = t);
 
   surveys.forEach(s => {
     const tr = table.insertRow();
@@ -252,10 +288,18 @@ async function loadSurveys() {
     tr.insertCell().textContent = s.name;
     tr.insertCell().textContent = s.year_number;
     tr.insertCell().textContent = s.is_active ? "Ja" : "Nej";
+
+    const btn = document.createElement("button");
+    btn.textContent = "Se spørgsmål";
+    btn.onclick = () => {
+      $("detailSurveySelect").value = s.id;
+      loadSurveyDetails();
+    };
+    tr.insertCell().append(btn);
   });
 
-  // Fyld survey-selects
-  ["questionSurveySelect", "assignSurveySelect", "statusSurveySelect"].forEach(id => {
+  // Fyld alle survey-selects
+  ["questionSurveySelect", "assignSurveySelect", "statusSurveySelect", "detailSurveySelect"].forEach(id => {
     const sel = $(id);
     sel.innerHTML = "";
     surveys.forEach(s => {
@@ -265,6 +309,35 @@ async function loadSurveys() {
       sel.append(opt);
     });
   });
+}
+
+// ========== SURVEY DETALJER ==========
+async function loadSurveyDetails() {
+  const surveyId = parseInt($("detailSurveySelect").value, 10);
+  if (!surveyId) return;
+
+  const data = await api(`surveys/${surveyId}`);
+  const box = $("surveyDetails");
+
+  let html = `<h3>${data.name} (${data.year_number})</h3>`;
+  html += `<p>Status: ${data.is_active ? "Aktiv" : "Inaktiv"}</p>`;
+
+  if (!data.questions || data.questions.length === 0) {
+    html += "<p><i>Ingen spørgsmål endnu.</i></p>";
+  } else {
+    html += "<table><tr><th>#</th><th>Spørgsmål</th><th>Type</th><th>Påkrævet</th></tr>";
+    data.questions.forEach(q => {
+      html += `<tr>
+        <td>${q.display_order}</td>
+        <td>${q.question_text}</td>
+        <td>${q.question_type}</td>
+        <td>${q.is_required ? "Ja" : "Nej"}</td>
+      </tr>`;
+    });
+    html += "</table>";
+  }
+  box.innerHTML = html;
+  show(data);
 }
 
 // ========== SPØRGSMÅL ==========
@@ -296,6 +369,10 @@ async function addQuestion() {
     is_required: required
   }));
   $("questionText").value = "";
+  // Opdater detaljevisning hvis samme survey er valgt
+  if (parseInt($("detailSurveySelect").value, 10) === surveyId) {
+    loadSurveyDetails();
+  }
 }
 
 // ========== TILDELING ==========
