@@ -3,7 +3,7 @@ Køre dette i powershell fra backend mappen det ligger i:
 
 FØRSTE ADMIN:
 admin@ditfirma.dk
-A-CEhb5jUKxOftJf
+123456789
 
 TEST BRUGERE:
 test1@ditfirma.dk

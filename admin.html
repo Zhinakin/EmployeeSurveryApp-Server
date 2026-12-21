@@ -281,6 +281,7 @@ async function loadSurveys() {
   table.replaceChildren();
   const header = table.createTHead().insertRow();
   ["ID", "Navn", "År", "Aktiv", ""].forEach(t => header.insertCell().textContent = t);
+  $("questionSurveySelect").onchange = updateNextQuestionOrder;
 
   surveys.forEach(s => {
     const tr = table.insertRow();
@@ -296,6 +297,7 @@ async function loadSurveys() {
       loadSurveyDetails();
     };
     tr.insertCell().append(btn);
+    updateNextQuestionOrder();
   });
 
   // Fyld alle survey-selects
@@ -319,25 +321,71 @@ async function loadSurveyDetails() {
   const data = await api(`surveys/${surveyId}`);
   const box = $("surveyDetails");
 
-  let html = `<h3>${data.name} (${data.year_number})</h3>`;
+  let html = `<h3>${data.name}</h3>`;
   html += `<p>Status: ${data.is_active ? "Aktiv" : "Inaktiv"}</p>`;
 
   if (!data.questions || data.questions.length === 0) {
     html += "<p><i>Ingen spørgsmål endnu.</i></p>";
   } else {
-    html += "<table><tr><th>#</th><th>Spørgsmål</th><th>Type</th><th>Påkrævet</th></tr>";
+    html += `
+      <table>
+        <tr>
+          <th>#</th>
+          <th>Spørgsmål</th>
+          <th>Type</th>
+          <th>Påkrævet</th>
+          <th></th>
+        </tr>
+    `;
     data.questions.forEach(q => {
-      html += `<tr>
-        <td>${q.display_order}</td>
-        <td>${q.question_text}</td>
-        <td>${q.question_type}</td>
-        <td>${q.is_required ? "Ja" : "Nej"}</td>
-      </tr>`;
+      html += `
+        <tr>
+          <td>${q.display_order}</td>
+          <td>${q.question_text}</td>
+          <td>${q.question_type}</td>
+          <td>${q.is_required ? "Ja" : "Nej"}</td>
+          <td>
+            <button onclick="deleteQuestion(${q.id}, ${surveyId})">Slet</button>
+          </td>
+        </tr>
+      `;
     });
+    html += `
+      <div style="margin: 12px 0;">
+        <button onclick="recallSurvey(${surveyId})" style="background:#fee2e2;">
+          Tilbagekald survey (slet alle tildelinger)
+        </button>
+      </div>
+    `;
     html += "</table>";
   }
   box.innerHTML = html;
-  show(data);
+}
+
+async function deleteQuestion(questionId, surveyId) {
+  if (!confirm("Er du sikker på, at du vil slette dette spørgsmål?")) return;
+
+  try {
+    await api(`admin/questions/${questionId}`, "DELETE");
+    show("Spørgsmål slettet");
+    loadSurveyDetails();
+    updateNextQuestionOrder();
+  } catch (e) {
+    show("Kunne ikke slette spørgsmål");
+  }
+}
+
+async function recallSurvey(surveyId) {
+  if (!confirm("Dette sletter alle tildelinger og svar for surveyet. Er du sikker?")) return;
+
+  try {
+    const result = await api(`admin/surveys/${surveyId}/recall`, "POST");
+    show(`Tilbagekaldt. Slettede assignments: ${result.deleted_assignments}`);
+    loadSurveyDetails();
+    loadStatus(); // opdater status-tabellen hvis den er synlig
+  } catch (e) {
+    show("Kunne ikke tilbagekalde survey");
+  }
 }
 
 // ========== SPØRGSMÅL ==========
@@ -368,10 +416,30 @@ async function addQuestion() {
     display_order: order,
     is_required: required
   }));
+
   $("questionText").value = "";
-  // Opdater detaljevisning hvis samme survey er valgt
+  await updateNextQuestionOrder();   // <-- sæt næste nummer
+
   if (parseInt($("detailSurveySelect").value, 10) === surveyId) {
     loadSurveyDetails();
+  }
+}
+
+async function updateNextQuestionOrder() {
+  const surveyId = parseInt($("questionSurveySelect").value, 10);
+  if (!surveyId) {
+    $("questionOrder").value = 1;
+    return;
+  }
+
+  try {
+    const data = await api(`surveys/${surveyId}`);
+    const maxOrder = data.questions?.reduce(
+      (max, q) => Math.max(max, q.display_order || 0), 0
+    ) || 0;
+    $("questionOrder").value = maxOrder + 1;
+  } catch {
+    $("questionOrder").value = 1;
   }
 }
 
@@ -392,6 +460,23 @@ async function assignAllUsers() {
 }
 
 // ========== STATUS ==========
+function formatDate(iso) {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    // Dansk lokal tid, uden millisekunder
+    return d.toLocaleString("da-DK", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  } catch {
+    return iso;
+  }
+}
+
 async function loadStatus() {
   const surveyId = parseInt($("statusSurveySelect").value, 10);
   if (!surveyId) return;
@@ -400,15 +485,17 @@ async function loadStatus() {
   const table = $("statusTable");
   table.replaceChildren();
   const header = table.createTHead().insertRow();
-  ["Navn", "Email", "Status", "Tildelt", "Besvaret"].forEach(t => header.insertCell().textContent = t);
+  ["Navn", "Email", "Status", "Tildelt", "Besvaret"].forEach(t =>
+    header.insertCell().textContent = t
+  );
 
   rows.forEach(r => {
     const tr = table.insertRow();
     tr.insertCell().textContent = r.name;
     tr.insertCell().textContent = r.email;
     tr.insertCell().textContent = r.status;
-    tr.insertCell().textContent = r.assigned_date || "";
-    tr.insertCell().textContent = r.completed_date || "";
+    tr.insertCell().textContent = formatDate(r.assigned_date);
+    tr.insertCell().textContent = formatDate(r.completed_date);
   });
 }
 </script>

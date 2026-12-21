@@ -494,9 +494,32 @@ def get_survey(survey_id: int, user=Depends(current_user)):
         "questions": [dict(q) for q in questions]
     }
 
+@app.delete("/api/admin/questions/{question_id}")
+def delete_question(question_id: int, _=Depends(admin_user)):
+    with db() as con:
+        row = con.execute(
+            "SELECT id, survey_id FROM question WHERE id=?", (question_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Spørgsmål findes ikke")
+
+        assigned = con.execute(
+            "SELECT COUNT(*) AS c FROM survey_assignment WHERE survey_id=?",
+            (row["survey_id"],)
+        ).fetchone()["c"]
+        if assigned > 0:
+            raise HTTPException(
+                400,
+                "Survey er allerede tildelt brugere. Tilbagekald det først, før du sletter spørgsmål."
+            )
+
+        con.execute("DELETE FROM answer WHERE question_id=?", (question_id,))
+        con.execute("DELETE FROM question_option WHERE question_id=?", (question_id,))
+        con.execute("DELETE FROM question WHERE id=?", (question_id,))
+
+    return {"ok": True}
 
 # --- Questions (admin) ---
-
 @app.post("/api/admin/surveys/{survey_id}/questions")
 def add_question(survey_id: int, body: QuestionIn, _=Depends(admin_user)):
     with db() as con:
@@ -504,20 +527,49 @@ def add_question(survey_id: int, body: QuestionIn, _=Depends(admin_user)):
         if not survey:
             raise HTTPException(404, "Survey findes ikke")
 
+        # Lås hvis der allerede er tildelinger
+        assigned = con.execute(
+            "SELECT COUNT(*) AS c FROM survey_assignment WHERE survey_id=?",
+            (survey_id,)
+        ).fetchone()["c"]
+        if assigned > 0:
+            raise HTTPException(
+                400,
+                "Survey er allerede tildelt brugere. Tilbagekald det først, før du ændrer spørgsmål."
+            )
+
         qtype = con.execute(
             "SELECT id FROM question_type WHERE id=?", (body.question_type_id,)
         ).fetchone()
         if not qtype:
             raise HTTPException(400, "Ugyldig question_type_id")
 
-        cur = con.execute(
-            """INSERT INTO question
-               (survey_id, question_type_id, question_text, display_order, is_required)
-               VALUES (?, ?, ?, ?, ?)""",
-            (survey_id, body.question_type_id, body.question_text.strip(),
-             body.display_order, int(body.is_required))
-        )
-        return {"id": cur.lastrowid}
+        # Find eksisterende spørgsmål med samme display_order
+        existing = con.execute(
+            "SELECT id FROM question WHERE survey_id=? AND display_order=?",
+            (survey_id, body.display_order)
+        ).fetchone()
+
+        if existing:
+            # Overskriv
+            con.execute(
+                """UPDATE question
+                   SET question_type_id=?, question_text=?, is_required=?
+                   WHERE id=?""",
+                (body.question_type_id, body.question_text.strip(),
+                 int(body.is_required), existing["id"])
+            )
+            return {"id": existing["id"], "updated": True}
+        else:
+            # Opret nyt
+            cur = con.execute(
+                """INSERT INTO question
+                   (survey_id, question_type_id, question_text, display_order, is_required)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (survey_id, body.question_type_id, body.question_text.strip(),
+                 body.display_order, int(body.is_required))
+            )
+            return {"id": cur.lastrowid, "updated": False}
 
 
 @app.get("/api/question-types")
@@ -530,7 +582,6 @@ def list_question_types(user=Depends(current_user)):
 
 
 # --- Assignments ---
-
 @app.post("/api/admin/assignments")
 def create_assignments(body: AssignmentIn, _=Depends(admin_user)):
     from datetime import datetime, timezone
@@ -593,9 +644,29 @@ def survey_status(survey_id: int, _=Depends(admin_user)):
         })
     return result
 
+@app.post("/api/admin/surveys/{survey_id}/recall")
+def recall_survey(survey_id: int, _=Depends(admin_user)):
+    with db() as con:
+        survey = con.execute("SELECT id FROM survey WHERE id=?", (survey_id,)).fetchone()
+        if not survey:
+            raise HTTPException(404, "Survey findes ikke")
+
+        # Slet svar først, derefter assignments
+        con.execute("""
+            DELETE FROM answer
+            WHERE assignment_id IN (
+                SELECT id FROM survey_assignment WHERE survey_id=?
+            )
+        """, (survey_id,))
+
+        cur = con.execute(
+            "DELETE FROM survey_assignment WHERE survey_id=?", (survey_id,)
+        )
+        deleted = cur.rowcount
+
+    return {"ok": True, "deleted_assignments": deleted}
 
 # --- Submit answers (medarbejder) ---
-
 @app.post("/api/assignments/{assignment_id}/submit")
 def submit_answers(assignment_id: int, body: SubmitAnswersIn, user=Depends(current_user)):
     from datetime import datetime, timezone
