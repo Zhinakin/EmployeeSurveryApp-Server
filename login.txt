@@ -5,6 +5,10 @@ FØRSTE ADMIN:
 admin@ditfirma.dk
 123456789
 
+SUPER BRUGERE:
+bo@ditfirma.dk
+Test1234!
+
 TEST BRUGERE:
-test1@ditfirma.dk
+anne@ditfirma.dk
 123456789
